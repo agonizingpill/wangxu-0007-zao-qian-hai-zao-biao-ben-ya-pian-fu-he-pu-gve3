@@ -17,7 +17,7 @@ def seed(conn):
             (accession,side,sleeve,scan_file,orientation,scan_dpi,background,
              edge_clearance_mm,fold_pct,reflection_pct,label_visible,entered_by)
         VALUES ('ALGA-1129','retained','SLEEVE-18-R','alga-1129-r.tif','label_up',450,'neutral',13.5,2.4,1.8,true,%s),
-               ('ALGA-1129','exchange','SLEEVE-18-E','alga-1129-e.tif','label_down',450,'neutral',13.2,2.6,1.6,true,%s)
+               ('ALGA-1129','exchange','SLEEVE-18-E','alga-1129-e.tif','label_down',450,'neutral',7.8,8.0,7.5,true,%s)
         ON CONFLICT DO NOTHING
         """, (user_id, user_id))
     for card in portfolios():

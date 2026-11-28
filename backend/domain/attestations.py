@@ -17,6 +17,25 @@ def get_attestations(conn, accession):
                         (accession,)).fetchall()
 
 
+def record_attestation(conn, accession, side, body, actor):
+    """Validate and persist one per-sheet attestation. The check always reads
+    the sheet under its current side, so after a purpose swap the recorder
+    exclusion follows the physical scan to its new purpose."""
+    original = conn.execute("""
+        SELECT entered_by, label_visible FROM sheet_views WHERE accession=%s AND side=%s
+        """, (accession, side.value)).fetchone()
+    if original is None:
+        raise DomainError(409, "Each attestation must match a registered sheet")
+    if original["entered_by"] == actor["id"]:
+        raise DomainError(409, "The scan recorder cannot attest their own sheet")
+    if body.approve and not original["label_visible"]:
+        raise DomainError(409, "An unreadable accession label cannot be approved")
+    return conn.execute(f"""
+        INSERT INTO pair_attestations(accession,side,approve,observations,assessor)
+        VALUES (%s,%s,%s,%s,%s) RETURNING {FIELDS}
+        """, (accession, side.value, body.approve, body.observations, actor["id"])).fetchone()
+
+
 @router.get("/accessions/{accession}/attestations")
 def read_attestations(accession: str, _actor=Depends(allow())):
     with transaction() as conn:
@@ -29,14 +48,4 @@ def attest_sheet(accession: str, side: Side, body: AttestationIn, actor=Depends(
     with transaction() as conn:
         get_accession(conn, accession, lock=True)
         read_inspection(conn, accession)
-        original = conn.execute("""
-            SELECT entered_by, label_visible FROM sheet_views WHERE accession=%s AND side=%s
-            """, (accession, side.value)).fetchone()
-        if original["entered_by"] == actor["id"]:
-            raise DomainError(409, "The scan recorder cannot attest their own sheet")
-        if body.approve and not original["label_visible"]:
-            raise DomainError(409, "An unreadable accession label cannot be approved")
-        return conn.execute(f"""
-            INSERT INTO pair_attestations(accession,side,approve,observations,assessor)
-            VALUES (%s,%s,%s,%s,%s) RETURNING {FIELDS}
-            """, (accession, side.value, body.approve, body.observations, actor["id"])).fetchone()
+        return record_attestation(conn, accession, side, body, actor)

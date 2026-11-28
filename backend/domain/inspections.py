@@ -9,7 +9,7 @@ from core.jobs import enqueue
 from domain.benchmarks import latest_benchmarks
 from domain.contracts import Orientation
 from domain.intake import get_accession
-from domain.quality_model import CUTOFF, MIN_VALIDATION, run_model
+from domain.quality_model import CUTOFF, MIN_VALIDATION, reference_digest, run_model, usable_archive
 from domain.sleeves import read_pair
 
 router = APIRouter(tags=["Optical inspection"])
@@ -65,3 +65,33 @@ def finish_inspection(conn, accession):
         """, (accession, job["id"], scores["retained"], scores["exchange"], recommended, Jsonb(provenance))
     )
     return {"accession": accession, "probabilities": scores, "recommended": recommended, "model_evidence": provenance}
+
+
+@router.post("/accessions/{accession}/inspection/backfill", status_code=200)
+def backfill_fold_sheets(accession: str, _actor=Depends(allow("admin"))):
+    """Recreate the per-fold sheet scores of an older inspection using only
+    the original reference cards identified by the stored SHA-256."""
+    with transaction() as conn:
+        get_accession(conn, accession, lock=True)
+        inspection = read_inspection(conn, accession)
+        evidence = inspection["model_evidence"]
+        if evidence.get("fold_sheets"):
+            return {"accession": accession, "model_evidence": evidence, "backfilled": False}
+        original_digest = evidence.get("reference_sha256")
+        if not original_digest:
+            raise DomainError(409, "The sealed inspection carries no reference card digest")
+        usable = usable_archive(latest_benchmarks(conn))
+        if reference_digest(usable) != original_digest:
+            raise DomainError(
+                409,
+                "Current reference cards do not match the original inspection digest; restore the original cards",
+            )
+        pair = read_pair(conn, accession)
+        scores, provenance = run_model(latest_benchmarks(conn), pair)
+        if provenance["reference_sha256"] != original_digest:
+            raise DomainError(409, "Recomputed digest drifted from the sealed inspection")
+        conn.execute(
+            "UPDATE pair_inspections SET model_evidence=%s WHERE accession=%s",
+            (Jsonb(provenance), accession),
+        )
+        return {"accession": accession, "model_evidence": provenance, "backfilled": True}

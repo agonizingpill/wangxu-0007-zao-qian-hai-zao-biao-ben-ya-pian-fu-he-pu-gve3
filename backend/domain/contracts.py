@@ -55,5 +55,14 @@ class AttestationIn(BaseModel):
     observations: str = Field(min_length=5, max_length=280)
 
 
+class SwapAttestationIn(AttestationIn):
+    side: Side
+
+
 class ExchangeIn(BaseModel):
     destination: str = Field(min_length=3, max_length=120)
+    swap_purposes: bool = False
+    # When swap_purposes is true the original pairing cannot be attested yet
+    # (the first attestation seals it), so the two new-purpose attestations
+    # travel with the combined swap-and-visa submission.
+    attestations: list[SwapAttestationIn] | None = Field(default=None, max_length=2)

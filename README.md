@@ -38,13 +38,30 @@ docker compose down
 | `GET/POST /accessions`、`GET /accessions/{accession}` | 查入藏、登记柜位和交换权限 |
 | `GET /accessions/{accession}/sheets`、`PUT /accessions/{accession}/sheets/{side}` | 分别登记馆内留存和交换副本，纠正副本方向 |
 | `GET /optical-benchmarks/portfolios`、`POST /optical-benchmarks` | 核实标定覆盖和登记历史参考 |
-| `GET/POST /accessions/{accession}/inspection`、`GET /jobs/{id}` | 发起光学检查、查等待状态和完成证据 |
+| `GET/POST /accessions/{accession}/inspection`、`POST /accessions/{accession}/inspection/backfill`、`GET /jobs/{id}` | 发起光学检查、为旧检查补算逐折片分、查等待状态和完成证据 |
+| `GET/POST /accessions/{accession}/purpose-swap` | 查调换记录、在签认封存前调换留存与交换用途 |
 | `GET /accessions/{accession}/attestations`、`POST /accessions/{accession}/attestations/{side}` | 逐份完成独立签认 |
-| `POST /accessions/{accession}/exchange`、`GET /exchange/certificates` | 签发并查阅馆际凭证 |
+| `POST /accessions/{accession}/exchange`、`GET /exchange/certificates`、`GET /exchange/certificates/{no}` | 签发并查阅馆际凭证（含两侧袋号与对应扫描） |
 
 ## 光学检查口径
 
-将分辨率、边缘余量、折痕比例、反光比例、标签可读性和背景类型的一次独热编码输入模型。互信息按固定种子 27 选前四项，使用高斯朴素贝叶斯分类历史可交换性。每折只用训练档案册选择特征，再按档案册分组留出三折评估。至少三个既有通过又有拒绝样本的档案册方可拟合。模型平衡准确率低于 0.75 或任一片质量概率低于 0.72 时，现场签发条件不满足。任务证据包含两片概率、留出档案册、选中特征和历史记录 SHA-256。演示数据是合成扫描记录。
+将分辨率、边缘余量、折痕比例、反光比例、标签可读性和背景类型的一次独热编码输入模型。互信息按固定种子 27 选前四项，使用高斯朴素贝叶斯分类历史可交换性。每折只用训练档案册选择特征，再按档案册分组留出三折评估。至少三个既有通过又有拒绝样本的档案册方可拟合。模型平衡准确率低于 0.75 或任一片质量概率低于 0.72 时，现场签发条件不满足。任务证据包含两片概率、逐折的两片质量概率（`fold_sheets`）、留出档案册、选中特征、用途调换判定和历史记录 SHA-256。演示数据是合成扫描记录。
+
+### 用途调换口径
+
+当留存片比拟交换副本更适合留馆时，可以调换两片用途，但必须同时满足：
+
+1. 三个留出折里，留存片的逐折质量概率都严格高于副本；
+2. 全样拟合下，留存片概率仍过原交换线 0.72，副本概率过调换线 0.60。
+
+整体评估线照旧：平衡准确率仍需 ≥ 0.75 且两片全样概率均 ≥ 0.72，否则 `recommended` 不成立、不能签证。
+
+调换与签证可以在同一个 `POST /accessions/{accession}/exchange` 请求中提交（`swap_purposes=true`，并在 `attestations` 中携带按新用途的两份签认），接口在同一加锁事务内先调换、再按新用途核签、最后签发。流程顺序规则：
+
+- **先签认**：第一份签认落库即封存原配对，此后任何用途调换都被拒绝，签证按原配对核签；
+- **先调换**：`sheet_views` 仅交换两侧 `side`，袋号、扫描文件和原登记人随物理片走，签认按新用途逐片核签，登记人回避校验仍按当前侧的原扫描登记人执行。
+
+早于逐折片分功能封存的旧检查没有 `fold_sheets`，也不能直接调换。`POST /inspection/backfill` 用证据中历史记录的 SHA-256 找齐原参考卡：当前参考卡摘要与原摘要一致才补算，不一致则拒绝并要求恢复原卡，补算中断后仍可凭原卡重新恢复。交换证接口（清单与详情）返回每侧袋号 `sleeve` 和对应扫描 `scan_file`。
 
 ## 本地开发和目录
 
